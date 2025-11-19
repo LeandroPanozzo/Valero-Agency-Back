@@ -1,14 +1,14 @@
+# models.py - CAMBIOS REALIZADOS
+
 from django.db import models
 from django.contrib.auth.models import User
-import requests
-import os
-from django.core.files.uploadedfile import InMemoryUploadedFile
+from django.utils.text import slugify
 from django.utils import timezone
 from datetime import timedelta
 import requests
-import time
 import os
 import base64
+import time
 from django.core.files.uploadedfile import InMemoryUploadedFile
 from django.core.exceptions import ValidationError
 
@@ -16,6 +16,61 @@ def validate_positive(value):
     if value <= 0:
         raise ValidationError('El valor debe ser positivo.')
 
+
+# ============================================
+# FUNCIONES DE IMGBB
+# ============================================
+
+IMGBB_API_KEY = 'a315981b1bce71916fb736816e14d90a'
+IMGBB_UPLOAD_URL = 'https://api.imgbb.com/1/upload'
+
+def upload_to_imgbb(image):
+    try:
+        if isinstance(image, InMemoryUploadedFile):
+            image_data = image.read()
+        elif isinstance(image, str) and os.path.isfile(image):
+            with open(image, 'rb') as image_file:
+                image_data = image_file.read()
+        elif hasattr(image, 'path') and os.path.isfile(image.path):
+            with open(image.path, 'rb') as image_file:
+                image_data = image_file.read()
+        else:
+            image_data = image.read() if hasattr(image, 'read') else image
+        
+        image_base64 = base64.b64encode(image_data).decode('utf-8')
+        
+        data = {
+            'key': IMGBB_API_KEY,
+            'image': image_base64,
+            'expiration': 0
+        }
+        
+        response = requests.post(IMGBB_UPLOAD_URL, data=data)
+        
+        if response.status_code == 429:
+            print("Error 429: Demasiadas solicitudes, esperando antes de reintentar...")
+            time.sleep(60)
+            return upload_to_imgbb(image)
+        
+        if response.status_code == 200:
+            response_data = response.json()
+            if response_data.get('success'):
+                return response_data['data']['url']
+            else:
+                print(f"Error al subir imagen a ImgBB: {response_data.get('error', {}).get('message', 'Error desconocido')}")
+        else:
+            print(f"Error HTTP {response.status_code} al subir imagen a ImgBB")
+            print(f"Respuesta: {response.text}")
+        
+    except Exception as e:
+        print(f"Excepción al subir imagen a ImgBB: {str(e)}")
+    
+    return None
+
+
+# ============================================
+# MODELOS DE USUARIO
+# ============================================
 
 class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile', null=True, blank=True)
@@ -36,7 +91,6 @@ class Trabajador(models.Model):
     foto_perfil = models.URLField(blank=True, null=True)
     foto_perfil_local = models.ImageField(upload_to='perfil/', blank=True, null=True)
     user = models.OneToOneField(User, on_delete=models.CASCADE)
-    # ELIMINADO: rol = models.ForeignKey('Rol', ...)
 
     @property
     def descripcion_usuario(self):
@@ -86,12 +140,6 @@ class Trabajador(models.Model):
         else:
             setattr(self, image_field, self.DEFAULT_FOTO_PERFIL_URL)
 
-    def _delete_old_image(self, old_instance, field_name):
-        old_image_url = getattr(old_instance, field_name)
-        new_image_url = getattr(self, field_name)
-        if old_image_url and old_image_url != new_image_url:
-            print(f"Nota: No se puede eliminar automáticamente la imagen anterior de ImgBB: {old_image_url}")
-
     def get_foto_perfil(self):
         return self.foto_perfil_local.url if self.foto_perfil_local else self.foto_perfil or self.DEFAULT_FOTO_PERFIL_URL
 
@@ -99,83 +147,29 @@ class Trabajador(models.Model):
         return f'{self.nombre} {self.apellido}'
 
 
-IMGBB_API_KEY = 'a315981b1bce71916fb736816e14d90a'
-IMGBB_UPLOAD_URL = 'https://api.imgbb.com/1/upload'
+class Usuario(models.Model):
+    correo = models.EmailField(unique=True)
+    nombre_usuario = models.CharField(max_length=100)
+    contraseña = models.CharField(max_length=128)
+    foto_perfil = models.URLField()
+    esta_subscrito = models.BooleanField(default=False)
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
 
-def upload_to_imgbb(image):
-    try:
-        if isinstance(image, InMemoryUploadedFile):
-            image_data = image.read()
-        elif isinstance(image, str) and os.path.isfile(image):
-            with open(image, 'rb') as image_file:
-                image_data = image_file.read()
-        elif hasattr(image, 'path') and os.path.isfile(image.path):
-            with open(image.path, 'rb') as image_file:
-                image_data = image_file.read()
-        else:
-            image_data = image.read() if hasattr(image, 'read') else image
-        
-        image_base64 = base64.b64encode(image_data).decode('utf-8')
-        
-        data = {
-            'key': IMGBB_API_KEY,
-            'image': image_base64,
-            'expiration': 0
-        }
-        
-        response = requests.post(IMGBB_UPLOAD_URL, data=data)
-        
-        if response.status_code == 429:
-            print("Error 429: Demasiadas solicitudes, esperando antes de reintentar...")
-            time.sleep(60)
-            return upload_to_imgbb(image)
-        
-        if response.status_code == 200:
-            response_data = response.json()
-            if response_data.get('success'):
-                return response_data['data']['url']
-            else:
-                print(f"Error al subir imagen a ImgBB: {response_data.get('error', {}).get('message', 'Error desconocido')}")
-        else:
-            print(f"Error HTTP {response.status_code} al subir imagen a ImgBB")
-            print(f"Respuesta: {response.text}")
-        
-    except Exception as e:
-        print(f"Excepción al subir imagen a ImgBB: {str(e)}")
-    
-    return None
-
-def delete_from_imgbb(image_url):
-    print(f"Advertencia: ImgBB no soporta eliminación de imágenes vía API pública")
-    print(f"La imagen {image_url} no se puede eliminar automáticamente")
-    return False
-
-def get_imgbb_image_info(image_url):
-    try:
-        if 'ibb.co' in image_url:
-            parts = image_url.split('/')
-            if len(parts) >= 4:
-                image_id = parts[4]
-                
-                response = requests.head(image_url, timeout=10)
-                if response.status_code == 200:
-                    return {
-                        'url': image_url,
-                        'exists': True,
-                        'content_type': response.headers.get('content-type', 'unknown')
-                    }
-        
-        return None
-        
-    except Exception as e:
-        print(f"Error al obtener información de la imagen ImgBB: {str(e)}")
-        return None
+    def __str__(self):
+        return self.nombre_usuario
 
 
-from django.utils.text import slugify
+# ============================================
+# MODELO DE NOTICIA - SIN PALABRAS CLAVE
+# ============================================
 
 class Noticia(models.Model):
-    autor = models.ForeignKey('Trabajador', on_delete=models.CASCADE, related_name='noticias', null=False)
+    autor = models.ForeignKey(
+        'Trabajador', 
+        on_delete=models.CASCADE, 
+        related_name='noticias', 
+        null=False
+    )
     editores_en_jefe = models.ManyToManyField(
         'Trabajador', 
         related_name='noticias_supervisadas',
@@ -186,7 +180,8 @@ class Noticia(models.Model):
     fecha_publicacion = models.DateField()
     url = models.URLField(max_length=200, blank=True, null=True)
     slug = models.SlugField(max_length=300, unique=True, blank=True, editable=False)
-    Palabras_clave = models.CharField(max_length=200)
+    
+    # Imágenes
     imagen_local = models.ImageField(upload_to='images/', blank=True, null=True)
     imagen_1 = models.URLField(blank=True, null=True)
     imagen_1_local = models.ImageField(upload_to='images/', blank=True, null=True)
@@ -200,6 +195,7 @@ class Noticia(models.Model):
     imagen_5_local = models.ImageField(upload_to='images/', blank=True, null=True)
     imagen_6 = models.URLField(blank=True, null=True)
     imagen_6_local = models.ImageField(upload_to='images/', blank=True, null=True)
+    
     estado = models.ForeignKey('EstadoPublicacion', on_delete=models.SET_NULL, null=True)
     solo_para_subscriptores = models.BooleanField(default=False)
     contenido = models.TextField(default='default content')
@@ -209,7 +205,18 @@ class Noticia(models.Model):
         help_text="Si está marcado, se mostrarán los datos del autor y editores de la noticia"
     )
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['-fecha_publicacion', 'estado']),
+            models.Index(fields=['estado', '-fecha_publicacion']),
+            models.Index(fields=['slug']),
+        ]
+        ordering = ['-fecha_publicacion']
+        verbose_name = 'Noticia'
+        verbose_name_plural = 'Noticias'
+
     def save(self, *args, **kwargs):
+        # Generar slug único
         if self.pk:
             try:
                 old_instance = Noticia.objects.get(pk=self.pk)
@@ -232,12 +239,20 @@ class Noticia(models.Model):
 
         super().save(*args, **kwargs)
         
-        images_updated = self._process_images(old_instance if 'old_instance' in locals() else None)
+        # Procesar imágenes después de guardar
+        images_updated = self._process_images()
         
         if images_updated:
-            super().save()
+            super().save(update_fields=[
+                'imagen_1', 'imagen_2', 'imagen_3', 
+                'imagen_4', 'imagen_5', 'imagen_6',
+                'imagen_1_local', 'imagen_2_local', 'imagen_3_local',
+                'imagen_4_local', 'imagen_5_local', 'imagen_6_local'
+            ])
     
-    def _process_images(self, old_instance=None):
+    def _process_images(self):
+        """Procesar y subir imágenes a ImgBB"""
+        from .models import upload_to_imgbb
         images_updated = False
         
         for i in range(1, 7):
@@ -251,35 +266,48 @@ class Noticia(models.Model):
                     setattr(self, url_field_name, imgbb_url)
                     setattr(self, local_field_name, None)
                     images_updated = True
-                    print(f"Imagen {i} subida a ImgBB: {imgbb_url}")
+                    print(f"✅ Imagen {i} subida a ImgBB: {imgbb_url}")
                 else:
-                    print(f"Error al subir imagen {i} a ImgBB")
+                    print(f"❌ Error al subir imagen {i} a ImgBB")
         
         return images_updated
-    
-    def _delete_old_images(self, old_instance):
-        fields_to_check = [f'imagen_{i}' for i in range(1, 7)]
-        
-        for field_name in fields_to_check:
-            old_url = getattr(old_instance, field_name)
-            new_url = getattr(self, field_name)
-            
-            if old_url and old_url != new_url and 'ibb.co' in old_url:
-                print(f"Nota: No se puede eliminar automáticamente la imagen anterior de ImgBB: {old_url}")
 
-    def __str__(self):
-        return f'{self.nombre_noticia} - {self.estado}'
+    def get_contenido_preview(self, max_length=150):
+        """Generar preview del contenido sin HTML"""
+        if not self.contenido:
+            return ''
+        
+        # Remover tags HTML
+        text = re.sub(r'<[^>]+>', '', self.contenido)
+        # Remover espacios múltiples
+        text = re.sub(r'\s+', ' ', text).strip()
+        
+        if len(text) <= max_length:
+            return text
+        
+        # Truncar en palabra completa
+        truncated = text[:max_length]
+        last_space = truncated.rfind(' ')
+        if last_space > 0:
+            truncated = truncated[:last_space]
+        
+        return truncated + '...'
 
     def get_absolute_url(self):
+        """URL absoluta de la noticia"""
         return f'/noticias/{self.pk}-{self.slug}/'
 
     def get_image_urls(self):
+        """Obtener todas las URLs de imágenes"""
         image_urls = []
         for i in range(1, 7):
             image_field = getattr(self, f'imagen_{i}')
             if image_field:
                 image_urls.append(image_field)
         return image_urls
+
+    def __str__(self):
+        return f'{self.nombre_noticia} - {self.estado}'
 
 
 class EstadoPublicacion(models.Model):
@@ -358,18 +386,6 @@ class Imagen(models.Model):
         return self.nombre_imagen
 
 
-class Usuario(models.Model):
-    correo = models.EmailField(unique=True)
-    nombre_usuario = models.CharField(max_length=100)
-    contraseña = models.CharField(max_length=128)
-    foto_perfil = models.URLField()
-    esta_subscrito = models.BooleanField(default=False)
-    user = models.OneToOneField(User, on_delete=models.CASCADE)
-
-    def __str__(self):
-        return self.nombre_usuario
-
-
 class Publicidad(models.Model):
     tipo_anuncio = models.CharField(max_length=50)
     fecha_inicio = models.DateField()
@@ -382,6 +398,57 @@ class Publicidad(models.Model):
     def __str__(self):
         return f'{self.tipo_anuncio} - {self.fecha_inicio} a {self.fecha_fin}'
 
+
+# ============================================
+# MODELO DE SERVICIO - SIN SUBCATEGORÍAS
+# ============================================
+
+class Servicio(models.Model):
+    titulo = models.CharField(max_length=200)
+    imagen = models.URLField(blank=True, null=True)
+    imagen_local = models.ImageField(upload_to='servicios/', blank=True, null=True)
+    descripcion = models.TextField(blank=True, null=True)
+    # ELIMINADO: palabras_clave
+    # ELIMINADO: subcategoria
+    
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
+    fecha_actualizacion = models.DateTimeField(auto_now=True)
+    activo = models.BooleanField(default=True)
+    slug = models.SlugField(max_length=250, unique=True, blank=True, editable=False)
+
+    class Meta:
+        verbose_name = 'Servicio'
+        verbose_name_plural = 'Servicios'
+        ordering = ['-fecha_creacion']
+
+    def save(self, *args, **kwargs):
+        if not self.slug or self.pk:
+            self.slug = slugify(self.titulo)
+            original_slug = self.slug
+            count = 1
+            while Servicio.objects.filter(slug=self.slug).exclude(pk=self.pk).exists():
+                self.slug = f"{original_slug}-{count}"
+                count += 1
+
+        super().save(*args, **kwargs)
+
+        if self.imagen_local and hasattr(self.imagen_local, 'file'):
+            imgbb_url = upload_to_imgbb(self.imagen_local)
+            if imgbb_url:
+                self.imagen = imgbb_url
+                self.imagen_local = None
+                super().save(update_fields=['imagen', 'imagen_local'])
+
+    def get_absolute_url(self):
+        return f'/servicios/{self.pk}-{self.slug}/'
+
+    def __str__(self):
+        return self.titulo
+
+
+# ============================================
+# OTROS MODELOS
+# ============================================
 
 class PasswordResetToken(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
@@ -416,126 +483,6 @@ class PasswordResetToken(models.Model):
         return token
 
 
-class SubcategoriaServicio(models.Model):
-    """
-    Subcategorías fijas para los servicios.
-    IDs fijos:
-    1 = Consultoría Estratégica
-    2 = Capacitaciones Especializadas
-    """
-    CONSULTORIA_ESTRATEGICA = 'consultoria_estrategica'
-    CAPACITACIONES_ESPECIALIZADAS = 'capacitaciones_especializadas'
-    
-    SUBCATEGORIA_CHOICES = [
-        (CONSULTORIA_ESTRATEGICA, 'Consultoría Estratégica'),
-        (CAPACITACIONES_ESPECIALIZADAS, 'Capacitaciones Especializadas'),
-    ]
-    
-    ID_CONSULTORIA = 1
-    ID_CAPACITACIONES = 2
-    
-    SUBCATEGORIA_MAP = {
-        ID_CONSULTORIA: CONSULTORIA_ESTRATEGICA,
-        ID_CAPACITACIONES: CAPACITACIONES_ESPECIALIZADAS,
-    }
-
-    nombre = models.CharField(
-        max_length=50,
-        choices=SUBCATEGORIA_CHOICES,
-        unique=True,
-        default=CONSULTORIA_ESTRATEGICA
-    )
-    
-    class Meta:
-        verbose_name = 'Subcategoría de Servicio'
-        verbose_name_plural = 'Subcategorías de Servicios'
-    
-    def __str__(self):
-        return self.get_nombre_display()
-    
-    @classmethod
-    def obtener_o_crear_subcategoria(cls, subcategoria_id):
-        if subcategoria_id not in cls.SUBCATEGORIA_MAP:
-            subcategoria_id = cls.ID_CONSULTORIA
-        
-        subcategoria_obj, created = cls.objects.get_or_create(
-            id=subcategoria_id,
-            defaults={'nombre': cls.SUBCATEGORIA_MAP[subcategoria_id]}
-        )
-        
-        if created:
-            print(f"✅ Subcategoría {subcategoria_id} creada automáticamente: {subcategoria_obj.nombre}")
-        
-        return subcategoria_obj
-    
-    @classmethod
-    def get_consultoria_estrategica(cls):
-        return cls.obtener_o_crear_subcategoria(cls.ID_CONSULTORIA)
-    
-    @classmethod
-    def get_capacitaciones_especializadas(cls):
-        return cls.obtener_o_crear_subcategoria(cls.ID_CAPACITACIONES)
-    
-    @classmethod
-    def crear_subcategorias_base(cls):
-        for subcategoria_id, nombre in cls.SUBCATEGORIA_MAP.items():
-            cls.obtener_o_crear_subcategoria(subcategoria_id)
-
-
-class Servicio(models.Model):
-    titulo = models.CharField(max_length=200)
-    imagen = models.URLField(blank=True, null=True)
-    imagen_local = models.ImageField(upload_to='servicios/', blank=True, null=True)
-    descripcion = models.TextField(blank=True, null=True)
-    palabras_clave = models.CharField(max_length=200, blank=True, null=True)
-    
-    subcategoria = models.ForeignKey(
-        'SubcategoriaServicio',
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name='servicios',
-        verbose_name='Subcategoría'
-    )
-    
-    fecha_creacion = models.DateTimeField(auto_now_add=True)
-    fecha_actualizacion = models.DateTimeField(auto_now=True)
-    activo = models.BooleanField(default=True)
-    slug = models.SlugField(max_length=250, unique=True, blank=True, editable=False)
-
-    class Meta:
-        verbose_name = 'Servicio'
-        verbose_name_plural = 'Servicios'
-        ordering = ['-fecha_creacion']
-
-    def save(self, *args, **kwargs):
-        if not self.subcategoria_id:
-            self.subcategoria = SubcategoriaServicio.get_consultoria_estrategica()
-        
-        if not self.slug or self.pk:
-            self.slug = slugify(self.titulo)
-            original_slug = self.slug
-            count = 1
-            while Servicio.objects.filter(slug=self.slug).exclude(pk=self.pk).exists():
-                self.slug = f"{original_slug}-{count}"
-                count += 1
-
-        super().save(*args, **kwargs)
-
-        if self.imagen_local and hasattr(self.imagen_local, 'file'):
-            imgbb_url = upload_to_imgbb(self.imagen_local)
-            if imgbb_url:
-                self.imagen = imgbb_url
-                self.imagen_local = None
-                super().save(update_fields=['imagen', 'imagen_local'])
-
-    def get_absolute_url(self):
-        return f'/servicios/{self.pk}-{self.slug}/'
-
-    def __str__(self):
-        return self.titulo
-    
-
 class NewsletterSubscriber(models.Model):
     email = models.EmailField(unique=True)
     nombre = models.CharField(max_length=100, blank=True, null=True)
@@ -559,20 +506,6 @@ class NewsletterSubscriber(models.Model):
         super().save(*args, **kwargs)
 
 
-from django.db.models.signals import post_migrate
-from django.dispatch import receiver
-from django.apps import apps
-
-@receiver(post_migrate)
-def crear_subcategorias_base(sender, **kwargs):
-    if sender.name == 'tu_app':  # Reemplaza 'tu_app' con el nombre de tu aplicación
-        try:
-            SubcategoriaServicio = apps.get_model('tu_app', 'SubcategoriaServicio')
-            SubcategoriaServicio.crear_subcategorias_base()
-            print("🎯 Subcategorías base creadas/verificadas automáticamente")
-        except Exception as e:
-            print(f"⚠️ Error al crear subcategorías base: {e}")
-
 class Contacto(models.Model):
     """
     Modelo para almacenar mensajes de contacto del formulario
@@ -588,7 +521,7 @@ class Contacto(models.Model):
     class Meta:
         verbose_name = 'Mensaje de Contacto'
         verbose_name_plural = 'Mensajes de Contacto'
-        ordering = ['-fecha_envio']  # Los más recientes primero
+        ordering = ['-fecha_envio']
     
     def __str__(self):
         return f"{self.nombre} - {self.asunto} ({self.fecha_envio.strftime('%d/%m/%Y')})"

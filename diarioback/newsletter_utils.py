@@ -19,7 +19,7 @@ def send_mailjet_email(to_email, subject, html_content, from_email=None):
             {
                 "From": {
                     "Email": from_email,
-                    "Name": "Agencia Atenas"  # Cambia esto por el nombre de tu diario
+                    "Name": "Valero Agency"  # Cambia esto por el nombre de tu diario
                 },
                 "To": [
                     {
@@ -45,7 +45,7 @@ def send_confirmation_email(subscriber):
     """
     Envía email de confirmación de suscripción
     """
-    confirmation_link = f"http://localhost:5173/newsletter/confirmar/{subscriber.token_confirmacion}"
+    confirmation_link = f"http://localhost:3000/newsletter/confirmar/{subscriber.token_confirmacion}"
     
     html_content = f"""
     <!DOCTYPE html>
@@ -93,7 +93,7 @@ def send_newsletter_notification(noticia, subscribers):
     Returns:
         int: Número de emails enviados exitosamente
     """
-    noticia_url = f"http://localhost:5173/noticias/{noticia.pk}-{noticia.slug}"
+    noticia_url = f"http://localhost:3000/noticias/{noticia.pk}-{noticia.slug}"
     
     # Preparar el contenido del email
     html_content = f"""
@@ -123,7 +123,7 @@ def send_newsletter_notification(noticia, subscribers):
                 <p style="color: #999; font-size: 12px; text-align: center; line-height: 1.5;">
                     Recibiste este email porque estás suscrito a nuestro newsletter.
                     <br><br>
-                    <a href="http://localhost:5173/newsletter/cancelar" style="color: #007bff; text-decoration: none;">
+                    <a href="http://localhost:3000/newsletter/cancelar" style="color: #007bff; text-decoration: none;">
                         Cancelar suscripción
                     </a>
                 </p>

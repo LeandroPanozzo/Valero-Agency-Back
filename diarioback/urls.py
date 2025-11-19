@@ -1,4 +1,4 @@
-# urls.py - SIN SISTEMA DE ROLES
+# urls.py - SIN SUBCATEGORÍAS
 
 from rest_framework.routers import DefaultRouter
 from django.urls import path, include, re_path
@@ -14,7 +14,7 @@ from .views import (
     AdminViewSet,
     UserrViewSet,
     ServicioViewSet,
-    SubcategoriaServicioViewSet,
+    # SubcategoriaServicioViewSet ELIMINADO
     redirect_to_home,
     CurrentUserView,
     RegisterView,
@@ -33,7 +33,7 @@ from rest_framework_simplejwt.views import (
     TokenRefreshView,
 )
 
-# Crear un router y registrar todos los viewsets (SIN roles)
+# Crear un router y registrar todos los viewsets
 router = DefaultRouter()
 router.register(r'users', UserrViewSet, basename='user')
 router.register(r'admin', AdminViewSet, basename='admin')
@@ -44,7 +44,7 @@ router.register(r'imagenes', ImagenViewSet, basename='imagen')
 router.register(r'publicidades', PublicidadViewSet, basename='publicidad')
 router.register(r'noticias', NoticiaViewSet, basename='noticia')
 router.register(r'servicios', ServicioViewSet, basename='servicio')
-router.register(r'subcategorias-servicios', SubcategoriaServicioViewSet, basename='subcategoria-servicio')
+# ELIMINADO: router.register(r'subcategorias-servicios', ...)
 router.register(r'newsletter', NewsletterSubscriberViewSet, basename='newsletter')
 router.register(r'contactos', ContactoViewSet, basename='contacto')
 
