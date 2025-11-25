@@ -5,6 +5,7 @@ from django.urls import path, include, re_path
 from . import views
 from .views import (
     ContactoViewSet,
+    TestimonioViewSet,
     TrabajadorViewSet,
     UsuarioViewSet,
     NoticiaViewSet,
@@ -14,7 +15,6 @@ from .views import (
     AdminViewSet,
     UserrViewSet,
     ServicioViewSet,
-    # SubcategoriaServicioViewSet ELIMINADO
     redirect_to_home,
     CurrentUserView,
     RegisterView,
@@ -44,8 +44,8 @@ router.register(r'imagenes', ImagenViewSet, basename='imagen')
 router.register(r'publicidades', PublicidadViewSet, basename='publicidad')
 router.register(r'noticias', NoticiaViewSet, basename='noticia')
 router.register(r'servicios', ServicioViewSet, basename='servicio')
-# ELIMINADO: router.register(r'subcategorias-servicios', ...)
 router.register(r'newsletter', NewsletterSubscriberViewSet, basename='newsletter')
+router.register(r'testimonios', TestimonioViewSet, basename='testimonio')  # ← AGREGAR ESTA LÍNEA
 router.register(r'contactos', ContactoViewSet, basename='contacto')
 
 

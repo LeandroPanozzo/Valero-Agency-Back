@@ -32,7 +32,8 @@ import os
 import uuid
 
 from .models import (
-    Servicio, 
+    Servicio,
+    Testimonio, 
     # SubcategoriaServicio ELIMINADO
     Trabajador, 
     UserProfile, 
@@ -48,7 +49,8 @@ from .models import (
 )
 
 from .serializers import (
-    ServicioSerializer, 
+    ServicioSerializer,
+    TestimonioSerializer, 
     # SubcategoriaServicioSerializer ELIMINADO
     UserProfileSerializer, 
     UserRegistrationSerializer, 
@@ -1072,6 +1074,251 @@ class NewsletterSubscriberViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+class TestimonioViewSet(viewsets.ModelViewSet):
+    """
+    ViewSet para gestionar testimonios
+    """
+    queryset = Testimonio.objects.all()
+    serializer_class = TestimonioSerializer
+    filter_backends = [filters.OrderingFilter, filters.SearchFilter]
+    ordering_fields = ['orden', 'fecha_creacion', 'rating']
+    ordering = ['orden', '-fecha_creacion']
+    search_fields = ['nombre', 'empresa', 'cargo']
+    
+    def get_permissions(self):
+        """
+        Permisos:
+        - Lista y detalle: público (AllowAny)
+        - Crear, editar, eliminar: solo staff
+        """
+        if self.action in ['list', 'retrieve', 'activos']:
+            return [AllowAny()]
+        return [IsAuthenticated(), permissions.IsAdminUser()]
+    
+    def get_queryset(self):
+        """
+        Filtrar testimonios según la acción
+        """
+        queryset = Testimonio.objects.all()
+        
+        # Si no es staff, solo mostrar activos
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(activo=True)
+        
+        return queryset
+    
+    @action(detail=False, methods=['get'], url_path='activos')
+    def activos(self, request):
+        """Obtener solo testimonios activos (para el frontend público)"""
+        testimonios = Testimonio.objects.filter(activo=True).order_by('orden', '-fecha_creacion')
+        
+        # Opción de limitar cantidad
+        limit = request.query_params.get('limit')
+        if limit:
+            try:
+                testimonios = testimonios[:int(limit)]
+            except ValueError:
+                pass
+        
+        serializer = self.get_serializer(testimonios, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['post'], url_path='toggle-activo')
+    def toggle_activo(self, request, pk=None):
+        """Activar/desactivar testimonio"""
+        try:
+            testimonio = self.get_object()
+            testimonio.activo = not testimonio.activo
+            testimonio.save()
+            
+            return Response({
+                'activo': testimonio.activo,
+                'message': f'Testimonio {"activado" if testimonio.activo else "desactivado"} exitosamente'
+            })
+        except Exception as e:
+            print(f"Error toggle_activo: {str(e)}")
+            return Response(
+                {'error': 'Error al cambiar estado del testimonio'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    def create(self, request, *args, **kwargs):
+        """Crear testimonio con manejo de imagen"""
+        print("=== CREAR TESTIMONIO ===")
+        print("Request data:", request.data)
+        
+        try:
+            # Función helper para extraer valores
+            def get_value(data, key, default=None):
+                value = data.get(key, default)
+                if isinstance(value, list) and len(value) > 0:
+                    return value[0]
+                return value if value != '' else default
+            
+            data = {}
+            data['nombre'] = get_value(request.data, 'nombre', '')
+            data['cargo'] = get_value(request.data, 'cargo', '')
+            data['empresa'] = get_value(request.data, 'empresa', '')
+            data['texto'] = get_value(request.data, 'texto', '')
+            
+            # Rating
+            rating_value = get_value(request.data, 'rating', '5')
+            data['rating'] = int(rating_value) if rating_value else 5
+            
+            # Orden
+            orden_value = get_value(request.data, 'orden', '0')
+            data['orden'] = int(orden_value) if orden_value else 0
+            
+            # Activo
+            activo_value = get_value(request.data, 'activo', 'true')
+            data['activo'] = activo_value.lower() in ['true', '1', 'yes'] if isinstance(activo_value, str) else bool(activo_value)
+            
+            # Asignar trabajador que lo crea
+            if request.user.is_authenticated:
+                try:
+                    trabajador = Trabajador.objects.get(user=request.user)
+                    data['creado_por'] = trabajador.id
+                except Trabajador.DoesNotExist:
+                    pass
+            
+            print(f"Datos procesados: {data}")
+            
+            # Validar campos obligatorios
+            if not data.get('nombre'):
+                return Response(
+                    {'error': 'El nombre es obligatorio'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if not data.get('empresa'):
+                return Response(
+                    {'error': 'La empresa es obligatoria'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if not data.get('texto'):
+                return Response(
+                    {'error': 'El texto del testimonio es obligatorio'}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Manejar imagen si existe
+            if 'foto_local' in request.FILES:
+                imagen_file = request.FILES['foto_local']
+                if isinstance(imagen_file, list):
+                    imagen_file = imagen_file[0]
+                
+                print(f"Subiendo foto: {imagen_file.name}")
+                
+                try:
+                    imgbb_url = upload_to_imgbb(imagen_file)
+                    if imgbb_url:
+                        data['foto'] = imgbb_url
+                        print(f"✅ Foto subida: {imgbb_url}")
+                except Exception as img_error:
+                    print(f"❌ Error al subir foto: {str(img_error)}")
+            
+            # Crear el serializer
+            serializer = self.get_serializer(data=data)
+            
+            if not serializer.is_valid():
+                print("❌ ERRORES DE VALIDACIÓN:")
+                print(serializer.errors)
+                return Response(
+                    {'error': 'Datos inválidos', 'details': serializer.errors}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Guardar el testimonio
+            testimonio = serializer.save()
+            print(f"✅ Testimonio creado: ID {testimonio.id}")
+            
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+            
+        except Exception as e:
+            print(f"❌ Error inesperado: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {'error': f'Error interno del servidor: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    def update(self, request, *args, **kwargs):
+        """Actualizar testimonio"""
+        print("=== ACTUALIZAR TESTIMONIO ===")
+        
+        instance = self.get_object()
+        
+        try:
+            # Función helper para extraer valores
+            def get_value(data, key, default=None):
+                value = data.get(key, default)
+                if isinstance(value, list) and len(value) > 0:
+                    return value[0]
+                return value if value != '' else default
+            
+            data = {}
+            data['nombre'] = get_value(request.data, 'nombre', instance.nombre)
+            data['cargo'] = get_value(request.data, 'cargo', instance.cargo)
+            data['empresa'] = get_value(request.data, 'empresa', instance.empresa)
+            data['texto'] = get_value(request.data, 'texto', instance.texto)
+            
+            # Rating
+            rating_value = get_value(request.data, 'rating', instance.rating)
+            data['rating'] = int(rating_value) if rating_value else instance.rating
+            
+            # Orden
+            orden_value = get_value(request.data, 'orden', instance.orden)
+            data['orden'] = int(orden_value) if orden_value else instance.orden
+            
+            # Activo
+            activo_value = get_value(request.data, 'activo', instance.activo)
+            data['activo'] = activo_value.lower() in ['true', '1', 'yes'] if isinstance(activo_value, str) else bool(activo_value)
+            
+            # Manejar imagen si existe
+            if 'foto_local' in request.FILES:
+                imagen_file = request.FILES['foto_local']
+                if isinstance(imagen_file, list):
+                    imagen_file = imagen_file[0]
+                
+                try:
+                    imgbb_url = upload_to_imgbb(imagen_file)
+                    if imgbb_url:
+                        data['foto'] = imgbb_url
+                        print(f"✅ Foto actualizada: {imgbb_url}")
+                except Exception as img_error:
+                    print(f"❌ Error al subir foto: {str(img_error)}")
+            elif instance.foto:
+                data['foto'] = instance.foto
+            
+            # Actualizar con el serializer
+            serializer = self.get_serializer(instance, data=data, partial=False)
+            
+            if not serializer.is_valid():
+                print("❌ ERRORES DE VALIDACIÓN:")
+                print(serializer.errors)
+                return Response(
+                    {'error': 'Datos inválidos', 'details': serializer.errors}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            serializer.save()
+            print(f"✅ Testimonio actualizado: ID {instance.id}")
+            
+            return Response(serializer.data)
+            
+        except Exception as e:
+            print(f"❌ Error inesperado: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {'error': f'Error interno del servidor: {str(e)}'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+
 
 class ContactoViewSet(viewsets.ModelViewSet):
     """
@@ -1125,3 +1372,4 @@ class ContactoViewSet(viewsets.ModelViewSet):
                 {'error': f'Error al enviar mensaje: {str(e)}'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        

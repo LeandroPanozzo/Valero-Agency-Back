@@ -10,6 +10,7 @@ import os
 import base64
 import time
 from django.core.files.uploadedfile import InMemoryUploadedFile
+from django.core.validators import MaxValueValidator
 from django.core.exceptions import ValidationError
 
 def validate_positive(value):
@@ -535,3 +536,96 @@ class Contacto(models.Model):
         """Marca el mensaje como respondido"""
         self.respondido = True
         self.save()
+
+# models.py - AGREGAR AL FINAL DEL ARCHIVO
+
+class Testimonio(models.Model):
+    """
+    Modelo para almacenar testimonios de clientes
+    """
+    # Información del testimoniante
+    nombre = models.CharField(
+        max_length=200,
+        help_text="Nombre completo de la persona"
+    )
+    cargo = models.CharField(
+        max_length=200,
+        help_text="Cargo o posición (ej: Directora de Operaciones)"
+    )
+    empresa = models.CharField(
+        max_length=200,
+        help_text="Nombre de la empresa"
+    )
+    
+    # Contenido del testimonio
+    texto = models.TextField(
+        help_text="Texto del testimonio"
+    )
+    rating = models.IntegerField(
+        default=5,
+        validators=[
+            validate_positive,
+            MaxValueValidator(5)  # ← CORRECTO
+        ],
+        help_text="Calificación de 1 a 5 estrellas"
+    )
+    
+    # Imagen opcional del testimoniante
+    foto = models.URLField(
+        blank=True,
+        null=True,
+        help_text="URL de la foto de perfil (opcional)"
+    )
+    foto_local = models.ImageField(
+        upload_to='testimonios/',
+        blank=True,
+        null=True
+    )
+    
+    # Metadatos
+    activo = models.BooleanField(
+        default=True,
+        help_text="Si está activo se mostrará en el sitio web"
+    )
+    orden = models.IntegerField(
+        default=0,
+        help_text="Orden de aparición (menor número = primero)"
+    )
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
+    fecha_actualizacion = models.DateTimeField(auto_now=True)
+    
+    # Trabajador que lo agregó (opcional)
+    creado_por = models.ForeignKey(
+        'Trabajador',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='testimonios_creados'
+    )
+
+    class Meta:
+        verbose_name = 'Testimonio'
+        verbose_name_plural = 'Testimonios'
+        ordering = ['orden', '-fecha_creacion']
+        indexes = [
+            models.Index(fields=['activo', 'orden']),
+        ]
+
+    def save(self, *args, **kwargs):
+        """Procesar imagen si existe"""
+        super().save(*args, **kwargs)
+        
+        # Subir imagen a ImgBB si existe
+        if self.foto_local and hasattr(self.foto_local, 'file'):
+            imgbb_url = upload_to_imgbb(self.foto_local)
+            if imgbb_url:
+                self.foto = imgbb_url
+                self.foto_local = None
+                super().save(update_fields=['foto', 'foto_local'])
+
+    def __str__(self):
+        return f"{self.nombre} - {self.empresa} ({'★' * self.rating})"
+    
+    def get_estrellas_display(self):
+        """Retorna string visual de las estrellas"""
+        return '★' * self.rating + '☆' * (5 - self.rating)

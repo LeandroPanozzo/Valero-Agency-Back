@@ -5,7 +5,8 @@ from django.contrib.auth import get_user_model, authenticate
 from django.conf import settings
 from .models import (
     NewsletterSubscriber, 
-    Servicio,  # SubcategoriaServicio ELIMINADO
+    Servicio,
+    Testimonio,  # SubcategoriaServicio ELIMINADO
     Trabajador, 
     UserProfile, 
     Usuario, 
@@ -516,3 +517,82 @@ class ContactoSerializer(serializers.ModelSerializer):
         if not value or len(value.strip()) < 10:
             raise serializers.ValidationError("El mensaje debe tener al menos 10 caracteres")
         return value
+    
+
+class TestimonioSerializer(serializers.ModelSerializer):
+    foto_local = serializers.ImageField(write_only=True, required=False)
+    estrellas_display = serializers.CharField(source='get_estrellas_display', read_only=True)
+    creado_por_nombre = serializers.SerializerMethodField(read_only=True)
+    
+    class Meta:
+        model = Testimonio
+        fields = [
+            'id',
+            'nombre',
+            'cargo',
+            'empresa',
+            'texto',
+            'rating',
+            'foto',
+            'foto_local',
+            'activo',
+            'orden',
+            'fecha_creacion',
+            'fecha_actualizacion',
+            'creado_por',
+            'creado_por_nombre',
+            'estrellas_display'
+        ]
+        read_only_fields = ['fecha_creacion', 'fecha_actualizacion']
+    
+    def get_creado_por_nombre(self, obj):
+        """Obtener nombre completo del trabajador que lo creó"""
+        if obj.creado_por:
+            return f"{obj.creado_por.nombre} {obj.creado_por.apellido}"
+        return None
+    
+    def validate_rating(self, value):
+        """Validar que el rating esté entre 1 y 5"""
+        if value < 1 or value > 5:
+            raise serializers.ValidationError("El rating debe estar entre 1 y 5 estrellas")
+        return value
+    
+    def validate_texto(self, value):
+        """Validar que el texto no esté vacío"""
+        if not value or len(value.strip()) < 10:
+            raise serializers.ValidationError("El texto del testimonio debe tener al menos 10 caracteres")
+        return value
+    
+    def create(self, validated_data):
+        """Crear testimonio y manejar imagen"""
+        foto_local = validated_data.pop('foto_local', None)
+        
+        testimonio = Testimonio.objects.create(**validated_data)
+        
+        if foto_local:
+            imgbb_url = upload_to_imgbb(foto_local)
+            if imgbb_url:
+                testimonio.foto = imgbb_url
+                testimonio.save()
+        
+        return testimonio
+    
+    def update(self, instance, validated_data):
+        """Actualizar testimonio y manejar imagen"""
+        foto_local = validated_data.pop('foto_local', None)
+        
+        # Actualizar campos
+        for field in ['nombre', 'cargo', 'empresa', 'texto', 'rating', 'activo', 'orden', 'creado_por']:
+            if field in validated_data:
+                setattr(instance, field, validated_data[field])
+        
+        # Manejar imagen nueva
+        if foto_local:
+            imgbb_url = upload_to_imgbb(foto_local)
+            if imgbb_url:
+                instance.foto = imgbb_url
+        elif 'foto' in validated_data:
+            instance.foto = validated_data['foto']
+        
+        instance.save()
+        return instance
